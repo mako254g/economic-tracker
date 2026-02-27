@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>US Economy Pulse</title>
+    <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+            background: #0a0e17;
+            color: #e8eaed;
+            padding: 2rem;
+            line-height: 1.6;
+        }
+        .container { max-width: 1200px; margin: 0 auto; }
+        h1 {
+            font-size: 2.5rem;
+            margin-bottom: 1rem;
+            background: linear-gradient(135deg, #3b82f6, #10b981);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            text-align: center;
+        }
+        .status {
+            background: #1a1f2e;
+            border: 1px solid #2d3748;
+            border-radius: 1rem;
+            padding: 2rem;
+            margin: 2rem 0;
+            text-align: center;
+        }
+        .health-score {
+            font-size: 4rem;
+            font-weight: bold;
+            margin: 1rem 0;
+        }
+        .indicators {
+            display: grid;
+            grid-template-columns: repeat(auto-fit, minmax(250px, 1fr));
+            gap: 1rem;
+            margin: 2rem 0;
+        }
+        .card {
+            background: #1a1f2e;
+            border: 1px solid #2d3748;
+            border-radius: 0.5rem;
+            padding: 1.5rem;
+            transition: transform 0.2s;
+        }
+        .card:hover { transform: translateY(-4px); border-color: #3b82f6; }
+        .card-title {
+            font-size: 0.85rem;
+            color: #9ca3af;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            margin-bottom: 0.5rem;
+        }
+        .card-value {
+            font-size: 2rem;
+            font-weight: bold;
+            margin: 0.5rem 0;
+        }
+        .card-date {
+            font-size: 0.75rem;
+            color: #6b7280;
+            margin-top: 0.5rem;
+        }
+        .loading {
+            text-align: center;
+            padding: 3rem;
+            color: #9ca3af;
+        }
+        .spinner {
+            border: 3px solid #2d3748;
+            border-top: 3px solid #3b82f6;
+            border-radius: 50%;
+            width: 40px;
+            height: 40px;
+            animation: spin 1s linear infinite;
+            margin: 0 auto 1rem;
+        }
+        @keyframes spin {
+            0% { transform: rotate(0deg); }
+            100% { transform: rotate(360deg); }
+        }
+        .error {
+            background: rgba(239, 68, 68, 0.1);
+            border: 1px solid #ef4444;
+            color: #ef4444;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            margin: 1rem 0;
+        }
+        .success { color: #10b981; }
+        .info {
+            background: rgba(59, 130, 246, 0.1);
+            border: 1px solid #3b82f6;
+            color: #3b82f6;
+            padding: 1rem;
+            border-radius: 0.5rem;
+            margin: 1rem 0;
+            font-size: 0.9rem;
+        }
+        @media (max-width: 768px) {
+            h1 { font-size: 2rem; }
+            .health-score { font-size: 3rem; }
+            .indicators { grid-template-columns: 1fr; }
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🇺🇸 US Economy Pulse</h1>
+        
+        <div id="apiStatus" class="info">
+            🔄 Checking API configuration...
+        </div>
+
+        <div id="loading" class="loading">
+            <div class="spinner"></div>
+            <p>Fetching real economic data from Federal Reserve...</p>
+        </div>
+
+        <div id="error" class="error" style="display:none;"></div>
+
+        <div id="dashboard" style="display:none;">
+            <div class="status">
+                <div style="color: #9ca3af; font-size: 0.9rem; text-transform: uppercase; letter-spacing: 0.1em;">Economic Health Score</div>
+                <div id="healthScore" class="health-score">--</div>
+                <div id="healthLabel" style="font-size: 1.2rem; color: #9ca3af;">Calculating...</div>
+            </div>
+
+            <div id="indicators" class="indicators"></div>
+
+            <div style="text-align: center; color: #6b7280; font-size: 0.75rem; margin-top: 2rem;">
+                Data Sources: Federal Reserve (FRED) • U.S. Bureau of Labor Statistics • Yahoo Finance<br>
+                Last updated: <span id="lastUpdate">--</span>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // API Configuration
+        const CONFIG = {
+            FRED_API_KEY: 'b68fdee6f5b877b175cba76fdf0abe56',
+            ALPHAVANTAGE_API_KEY: 'TYHTKKLSEI8AI7GI',
+            USE_CORS_PROXY: false // Set to true if you get CORS errors
+        };
+
+        // FRED Data Series
+        const SERIES = {
+            gdp: 'GDPC1',                  // Real GDP
+            unemployment: 'UNRATE',         // Unemployment Rate
+            inflation: 'CPIAUCSL',         // CPI
+            fedRate: 'FEDFUNDS',           // Fed Funds Rate
+            housing: 'HOUST',              // Housing Starts
+            consumer: 'UMCSENT'            // Consumer Sentiment
+        };
+
+        function log(message, type = 'info') {
+            console.log(`[${type.toUpperCase()}] ${message}`);
+            const status = document.getElementById('apiStatus');
+            if (status) {
+                status.textContent = message;
+                status.className = type === 'error' ? 'error' : type === 'success' ? 'info success' : 'info';
+            }
+        }
+
+        async function testAPIKeys() {
+            log('Testing FRED API key...');
+            
+            if (CONFIG.FRED_API_KEY === 'YOUR_FRED_API_KEY') {
+                throw new Error('⚠️ FRED API key not configured. Please replace YOUR_FRED_API_KEY with your actual key.');
+            }
+
+            try {
+                const url = `https://api.stlouisfed.org/fred/series/observations?series_id=UNRATE&api_key=${CONFIG.FRED_API_KEY}&file_type=json&limit=1`;
+                const response = await fetch(url);
+                
+                if (!response.ok) {
+                    throw new Error(`FRED API returned status ${response.status}. Check your API key.`);
+                }
+                
+                const data = await response.json();
+                
+                if (data.error_message) {
+                    throw new Error(`FRED API Error: ${data.error_message}`);
+                }
+
+                log('✅ FRED API key working!', 'success');
+                return true;
+            } catch (error) {
+                throw new Error(`FRED API test failed: ${error.message}`);
+            }
+        }
+
+        async function fetchFREDLatest(seriesId) {
+            try {
+                const url = `https://api.stlouisfed.org/fred/series/observations?series_id=${seriesId}&api_key=${CONFIG.FRED_API_KEY}&file_type=json&sort_order=desc&limit=1`;
+                
+                log(`Fetching ${seriesId}...`);
+                const response = await fetch(url);
+                
+                if (!response.ok) {
+                    throw new Error(`HTTP ${response.status}`);
+                }
+                
+                const data = await response.json();
+                
+                if (data.observations && data.observations.length > 0) {
+                    const obs = data.observations[0];
+                    return {
+                        value: parseFloat(obs.value),
+                        date: obs.date
+                    };
+                }
+                
+                throw new Error('No data returned');
+            } catch (error) {
+                console.error(`Error fetching ${seriesId}:`, error);
+                return null;
+            }
+        }
+
+        async function fetchYahooFinance(symbol) {
+            try {
+                // Using a simple Yahoo Finance query (no API key needed)
+                const url = `https://query1.finance.yahoo.com/v8/finance/chart/${symbol}?interval=1d&range=1d`;
+                const response = await fetch(url);
+                
+                if (!response.ok) throw new Error(`HTTP ${response.status}`);
+                
+                const data = await response.json();
+                const quote = data.chart.result[0].meta;
+                
+                return {
+                    value: quote.regularMarketPrice,
+                    change: quote.regularMarketPrice - quote.previousClose,
+                    date: new Date().toISOString().split('T')[0]
+                };
+            } catch (error) {
+                console.error(`Error fetching ${symbol}:`, error);
+                return null;
+            }
+        }
+
+        async function loadEconomicData() {
+            const indicators = [];
+
+            // Fetch FRED Data
+            const gdp = await fetchFREDLatest(SERIES.gdp);
+            if (gdp) indicators.push({
+                id: 'gdp',
+                title: 'Real GDP',
+                value: gdp.value,
+                format: v => '$' + (v / 1000).toFixed(2) + 'T',
+                date: gdp.date
+            });
+
+            const unemployment = await fetchFREDLatest(SERIES.unemployment);
+            if (unemployment) indicators.push({
+                id: 'unemployment',
+                title: 'Unemployment Rate',
+                value: unemployment.value,
+                format: v => v.toFixed(1) + '%',
+                date: unemployment.date
+            });
+
+            const inflation = await fetchFREDLatest(SERIES.inflation);
+            if (inflation) {
+                // Calculate YoY inflation rate
+                const prevYearUrl = `https://api.stlouisfed.org/fred/series/observations?series_id=${SERIES.inflation}&api_key=${CONFIG.FRED_API_KEY}&file_type=json&sort_order=desc&limit=13`;
+                const prevResponse = await fetch(prevYearUrl);
+                const prevData = await prevResponse.json();
+                
+                if (prevData.observations && prevData.observations.length >= 13) {
+                    const current = parseFloat(prevData.observations[0].value);
+                    const yearAgo = parseFloat(prevData.observations[12].value);
+                    const inflationRate = ((current - yearAgo) / yearAgo) * 100;
+                    
+                    indicators.push({
+                        id: 'inflation',
+                        title: 'Inflation (YoY)',
+                        value: inflationRate,
+                        format: v => v.toFixed(2) + '%',
+                        date: prevData.observations[0].date
+                    });
+                }
+            }
+
+            const fedRate = await fetchFREDLatest(SERIES.fedRate);
+            if (fedRate) indicators.push({
+                id: 'fedRate',
+                title: 'Fed Funds Rate',
+                value: fedRate.value,
+                format: v => v.toFixed(2) + '%',
+                date: fedRate.date
+            });
+
+            const housing = await fetchFREDLatest(SERIES.housing);
+            if (housing) indicators.push({
+                id: 'housing',
+                title: 'Housing Starts',
+                value: housing.value,
+                format: v => v.toFixed(0) + 'K',
+                date: housing.date
+            });
+
+            const consumer = await fetchFREDLatest(SERIES.consumer);
+            if (consumer) indicators.push({
+                id: 'consumer',
+                title: 'Consumer Sentiment',
+                value: consumer.value,
+                format: v => v.toFixed(1),
+                date: consumer.date
+            });
+
+            // Fetch Stock Market Data (Yahoo Finance - no API key needed!)
+            const sp500 = await fetchYahooFinance('^GSPC');
+            if (sp500) indicators.push({
+                id: 'sp500',
+                title: 'S&P 500',
+                value: sp500.value,
+                format: v => v.toFixed(2),
+                date: sp500.date,
+                change: sp500.change
+            });
+
+            const nasdaq = await fetchYahooFinance('^IXIC');
+            if (nasdaq) indicators.push({
+                id: 'nasdaq',
+                title: 'NASDAQ',
+                value: nasdaq.value,
+                format: v => v.toFixed(2),
+                date: nasdaq.date,
+                change: nasdaq.change
+            });
+
+            return indicators;
+        }
+
+        function calculateHealthScore(indicators) {
+            let score = 50;
+            
+            indicators.forEach(ind => {
+                if (ind.id === 'gdp' && ind.value > 20000) score += 10;
+                if (ind.id === 'unemployment' && ind.value < 5) score += 10;
+                if (ind.id === 'inflation' && ind.value >= 1.5 && ind.value <= 3) score += 10;
+                if (ind.id === 'sp500' && ind.value > 5000) score += 10;
+                if (ind.id === 'consumer' && ind.value > 70) score += 10;
+            });
+
+            return Math.min(100, Math.max(0, score));
+        }
+
+        function getHealthLabel(score) {
+            if (score >= 80) return { text: 'EXCELLENT', color: '#10b981' };
+            if (score >= 65) return { text: 'GOOD', color: '#3b82f6' };
+            if (score >= 50) return { text: 'MODERATE', color: '#f59e0b' };
+            if (score >= 35) return { text: 'WEAK', color: '#ef4444' };
+            return { text: 'POOR', color: '#dc2626' };
+        }
+
+        function renderDashboard(indicators) {
+            const container = document.getElementById('indicators');
+            container.innerHTML = '';
+
+            indicators.forEach(ind => {
+                const card = document.createElement('div');
+                card.className = 'card';
+                
+                let changeHTML = '';
+                if (ind.change !== undefined) {
+                    const changeColor = ind.change >= 0 ? '#10b981' : '#ef4444';
+                    const changeSymbol = ind.change >= 0 ? '▲' : '▼';
+                    changeHTML = `<div style="color: ${changeColor}; font-size: 0.9rem;">${changeSymbol} ${Math.abs(ind.change).toFixed(2)}</div>`;
+                }
+
+                card.innerHTML = `
+                    <div class="card-title">${ind.title}</div>
+                    <div class="card-value">${ind.format(ind.value)}</div>
+                    ${changeHTML}
+                    <div class="card-date">As of ${ind.date}</div>
+                `;
+                container.appendChild(card);
+            });
+
+            const score = calculateHealthScore(indicators);
+            const health = getHealthLabel(score);
+
+            document.getElementById('healthScore').textContent = score;
+            document.getElementById('healthScore').style.color = health.color;
+            document.getElementById('healthLabel').textContent = health.text;
+            document.getElementById('healthLabel').style.color = health.color;
+        }
+
+        async function init() {
+            try {
+                // Test API keys first
+                await testAPIKeys();
+
+                log('Loading economic indicators...', 'info');
+                const indicators = await loadEconomicData();
+
+                if (indicators.length === 0) {
+                    throw new Error('No data could be loaded. Check console for details.');
+                }
+
+                log(`✅ Loaded ${indicators.length} indicators successfully!`, 'success');
+
+                renderDashboard(indicators);
+
+                document.getElementById('lastUpdate').textContent = new Date().toLocaleString();
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('dashboard').style.display = 'block';
+
+                // Hide API status after 3 seconds if successful
+                setTimeout(() => {
+                    const status = document.getElementById('apiStatus');
+                    if (status && status.className.includes('success')) {
+                        status.style.display = 'none';
+                    }
+                }, 3000);
+
+            } catch (error) {
+                console.error('Initialization error:', error);
+                document.getElementById('loading').style.display = 'none';
+                document.getElementById('error').style.display = 'block';
+                document.getElementById('error').textContent = '❌ ' + error.message;
+                log(error.message, 'error');
+            }
+        }
+
+        // Start loading when page loads
+        if (document.readyState === 'loading') {
+            document.addEventListener('DOMContentLoaded', init);
+        } else {
+            init();
+        }
+    </script>
+</body>
+</html>
